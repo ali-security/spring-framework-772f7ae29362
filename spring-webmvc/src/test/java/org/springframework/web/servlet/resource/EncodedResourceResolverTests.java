@@ -155,6 +155,65 @@ public class EncodedResourceResolverTests {
 		assertEquals(getResource(file).getFilename(), resolved.getFilename());
 	}
 
+	@Test  // CVE-2026-22741
+	public void resolveWithPartialMatchOfContentCoding() {
+		// 1. Accept-Encoding token that only contains "gzip" as a substring
+		String file = "js/foo.js";
+		MockHttpServletRequest request = new MockHttpServletRequest("GET", "/js/foo.js");
+		request.addHeader("Accept-Encoding", "xgzip");
+		Resource resolved = this.resolver.resolveResource(request, file, this.locations);
+
+		assertEquals(getResource(file).getDescription(), resolved.getDescription());
+		assertFalse(resolved instanceof HttpResource);
+
+		// 2. Client without Accept-Encoding must not get a cached encoded variant
+		request = new MockHttpServletRequest("GET", "/js/foo.js");
+		resolved = this.resolver.resolveResource(request, file, this.locations);
+
+		assertEquals(getResource(file).getDescription(), resolved.getDescription());
+		assertFalse(resolved instanceof HttpResource);
+	}
+
+	@Test  // CVE-2026-22741
+	public void resolveWithPartialMatchOfPreferredContentCoding() throws IOException {
+		String file = "js/foo.js";
+		Path brFilePath = createBrotliFile(file);
+		try {
+			// 1. Accept gzip, plus a token that only contains "br" as a substring
+			MockHttpServletRequest request = new MockHttpServletRequest("GET", "/js/foo.js");
+			request.addHeader("Accept-Encoding", "gzip, xbr");
+			Resource resolved = this.resolver.resolveResource(request, file, this.locations);
+
+			assertEquals(getResource(file + ".gz").getDescription(), resolved.getDescription());
+			assertTrue(resolved instanceof HttpResource);
+			assertEquals("gzip",
+					((HttpResource) resolved).getResponseHeaders().getFirst(HttpHeaders.CONTENT_ENCODING));
+
+			// 2. Client accepting gzip only must not get a cached br variant
+			request = new MockHttpServletRequest("GET", "/js/foo.js");
+			request.addHeader("Accept-Encoding", "gzip");
+			resolved = this.resolver.resolveResource(request, file, this.locations);
+
+			assertEquals(getResource(file + ".gz").getDescription(), resolved.getDescription());
+			assertTrue(resolved instanceof HttpResource);
+			assertEquals("gzip",
+					((HttpResource) resolved).getResponseHeaders().getFirst(HttpHeaders.CONTENT_ENCODING));
+		}
+		finally {
+			Files.deleteIfExists(brFilePath);
+		}
+	}
+
+	private static Path createBrotliFile(String filePath) throws IOException {
+		Resource location = new ClassPathResource("test/", EncodedResourceResolverTests.class);
+		File file = location.createRelative(filePath).getFile();
+		Path brFilePath = Paths.get(file.getAbsolutePath() + ".br");
+		Files.deleteIfExists(brFilePath);
+		Files.copy(file.toPath(), brFilePath);
+		brFilePath.toFile().deleteOnExit();
+		return brFilePath;
+	}
+
 	private Resource getResource(String filePath) {
 		return new ClassPathResource("test/" + filePath, getClass());
 	}
